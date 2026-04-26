@@ -1,0 +1,236 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body{
+  margin:0;
+  background:#e9edf2;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  height:100vh;
+}
+
+#wrap{position:relative;}
+canvas{
+  display:block;
+  max-width:90vw;
+  max-height:90vh;
+}
+
+.handle{
+  position:absolute;
+  width:14px;
+  height:14px;
+  border-radius:50%;
+  background:#2563eb;
+  border:2px solid white;
+  transform:translate(-50%,-50%);
+  cursor:pointer;
+  touch-action:none;
+}
+
+.controls{
+  position:fixed;
+  bottom:20px;
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  gap:10px;
+}
+select,input{
+  padding:8px;
+  border-radius:8px;
+  border:none;
+}
+</style>
+</head>
+
+<body>
+
+<div id="wrap">
+  <canvas id="c"></canvas>
+</div>
+
+<div class="controls">
+  <input type="file" id="upload">
+  <select id="mode">
+    <option value="free">Free Distort</option>
+    <option value="perspective">Perspective</option>
+  </select>
+</div>
+
+<script>
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const wrap = document.getElementById("wrap");
+
+let img = new Image();
+let pts = [];
+let active = null;
+let scale = 1;
+
+// ==== INIT POINTS (9 handles)
+function init(w,h){
+  pts = [
+    {x:0,y:0},        // TL
+    {x:w/2,y:0},      // TM
+    {x:w,y:0},        // TR
+    {x:w,y:h/2},      // RM
+    {x:w,y:h},        // BR
+    {x:w/2,y:h},      // BM
+    {x:0,y:h},        // BL
+    {x:0,y:h/2},      // LM
+    {x:w/2,y:h/2}     // CENTER
+  ];
+
+  wrap.querySelectorAll(".handle").forEach(e=>e.remove());
+
+  pts.forEach((p,i)=>{
+    const el = document.createElement("div");
+    el.className="handle";
+    wrap.appendChild(el);
+    p.el = el;
+
+    el.onmousedown = ()=> active = i;
+    el.ontouchstart = (e)=>{active=i;e.preventDefault();}
+  });
+
+  updateUI();
+}
+
+// ==== SCALE
+function fitCanvas(){
+  const maxW = window.innerWidth*0.9;
+  const maxH = window.innerHeight*0.9;
+  scale = Math.min(maxW/img.width,maxH/img.height,1);
+
+  canvas.width = img.width;
+  canvas.height = img.height;
+  canvas.style.width = img.width*scale+"px";
+  canvas.style.height = img.height*scale+"px";
+}
+
+// ==== UI
+function updateUI(){
+  pts.forEach(p=>{
+    p.el.style.left = (p.x*scale)+"px";
+    p.el.style.top  = (p.y*scale)+"px";
+  });
+}
+
+// ==== DRAW (bilinear warp)
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  const grid = 20; // density
+
+  for(let i=0;i<grid;i++){
+    for(let j=0;j<grid;j++){
+
+      const u0=i/grid, v0=j/grid;
+      const u1=(i+1)/grid, v1=(j+1)/grid;
+
+      drawCell(u0,v0,u1,v1);
+    }
+  }
+}
+
+function lerp(a,b,t){return a+(b-a)*t;}
+
+function interp(u,v){
+  // corners
+  const tl=pts[0], tr=pts[2], br=pts[4], bl=pts[6];
+
+  return {
+    x: lerp( lerp(tl.x,tr.x,u), lerp(bl.x,br.x,u), v),
+    y: lerp( lerp(tl.y,tr.y,u), lerp(bl.y,br.y,u), v)
+  };
+}
+
+function drawCell(u0,v0,u1,v1){
+  const p0=interp(u0,v0);
+  const p1=interp(u1,v0);
+  const p2=interp(u1,v1);
+  const p3=interp(u0,v1);
+
+  const sx=u0*img.width;
+  const sy=v0*img.height;
+  const sw=(u1-u0)*img.width;
+  const sh=(v1-v0)*img.height;
+
+  ctx.beginPath();
+  ctx.moveTo(p0.x,p0.y);
+  ctx.lineTo(p1.x,p1.y);
+  ctx.lineTo(p2.x,p2.y);
+  ctx.lineTo(p3.x,p3.y);
+  ctx.closePath();
+  ctx.clip();
+
+  ctx.drawImage(img,sx,sy,sw,sh,p0.x,p0.y,p1.x-p0.x,p3.y-p0.y);
+
+  ctx.restore();
+  ctx.save();
+}
+
+// ==== MOVE
+function getPos(e){
+  if(e.touches){
+    return {x:e.touches[0].clientX,y:e.touches[0].clientY}
+  }
+  return {x:e.clientX,y:e.clientY}
+}
+
+function move(e){
+  if(active===null) return;
+
+  const pos=getPos(e);
+  const r=canvas.getBoundingClientRect();
+
+  const x=(pos.x-r.left)/scale;
+  const y=(pos.y-r.top)/scale;
+
+  const id=active;
+
+  // center = move all
+  if(id===8){
+    const dx=x-pts[8].x;
+    const dy=y-pts[8].y;
+    pts.forEach(p=>{p.x+=dx;p.y+=dy;});
+  }else{
+    pts[id].x=x;
+    pts[id].y=y;
+  }
+
+  updateUI();
+  draw();
+}
+
+document.addEventListener("mousemove",move);
+document.addEventListener("touchmove",move);
+
+document.addEventListener("mouseup",()=>active=null);
+document.addEventListener("touchend",()=>active=null);
+
+// ==== UPLOAD
+upload.onchange=e=>{
+  const f=e.target.files[0];
+  if(!f) return;
+
+  const rd=new FileReader();
+  rd.onload=()=>{
+    img.onload=()=>{
+      fitCanvas();
+      init(img.width,img.height);
+      draw();
+    }
+    img.src=rd.result;
+  }
+  rd.readAsDataURL(f);
+};
+</script>
+
+</body>
+</html>
